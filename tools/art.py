@@ -9,7 +9,7 @@ A week is named after its Sunday and starts at 00:00 that day in Chicago (Saturd
 history.json: every painting ever shown or turned down; none of them is picked again.
 favorites.json: ids that stay in every week, or {"id": "...", "week": "..."} to bring one back once.
 """
-import datetime as dt, hashlib, io, json, os, re, sys, time
+import datetime as dt, hashlib, http.client, io, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 from zoneinfo import ZoneInfo
@@ -118,14 +118,26 @@ def get(url, tries=7):
             if e.code not in (429, 500, 502, 503, 504) or i == tries - 1: raise
             wait = e.headers.get("Retry-After", "")
             time.sleep(min(900, int(wait)) if wait.isdigit() else 15 * (i + 1))
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
             if i == tries - 1: raise
             time.sleep(10 * (i + 1))
 
 
 def api(host, **q):
     q.update(format="json", formatversion=2, maxlag=5)
-    return json.loads(get(f"https://{host}/w/api.php?" + urllib.parse.urlencode(q)))
+    for i in range(8):   # "busy" can come as a normal answer: never take it for missing pictures or names
+        d = json.loads(get(f"https://{host}/w/api.php?" + urllib.parse.urlencode(q)))
+        if "error" not in d: return d
+        if d["error"].get("code") not in ("maxlag", "ratelimited", "readonly"): break
+        time.sleep(15 * (i + 1))
+    raise RuntimeError(f"{host}: {d['error']}")
+
+
+def best(e, k):
+    """The value Wikidata prefers, as its query service gives: preferred rank first, never a deprecated one."""
+    c = [c for c in e.get("claims", {}).get(k, []) if "datavalue" in c["mainsnak"] and c.get("rank") != "deprecated"]
+    c.sort(key=lambda c: c.get("rank") != "preferred")
+    return c[0]["mainsnak"]["datavalue"]["value"] if c else None
 
 
 def sparql(q):
@@ -310,17 +322,14 @@ def resolve(data):
     for n in range(0, len(ids), 50):
         d = api("www.wikidata.org", action="wbgetentities", props="claims", ids="|".join(ids[n:n + 50]))
         for q, e in d.get("entities", {}).items():
-            def first(k):
-                for c in e.get("claims", {}).get(k, []):
-                    if "datavalue" in c["mainsnak"]: return c["mainsnak"]["datavalue"]["value"]
-            made = first("P571"); by = first("P170")
-            got[q] = dict(id=q, file=(first("P18") or "").replace("_", " "), year=made["time"][1:5] if made else "", artist_id=by["id"] if by else "")
+            made = best(e, "P571"); by = best(e, "P170")
+            got[q] = dict(id=q, file=(best(e, "P18") or "").replace("_", " "), year=made["time"][1:5] if made else "", artist_id=by["id"] if by else "")
     people = sorted({w["artist_id"] for w in got.values() if w["artist_id"]})
     for n in range(0, len(people), 50):
         d = api("www.wikidata.org", action="wbgetentities", props="claims", ids="|".join(people[n:n + 50]))
         for w in got.values():
-            c = d.get("entities", {}).get(w["artist_id"], {}).get("claims", {}).get("P570", [])
-            if c and "datavalue" in c[0]["mainsnak"]: w["died"] = c[0]["mainsnak"]["datavalue"]["value"]["time"][1:5]
+            died = best(d.get("entities", {}).get(w["artist_id"], {}), "P570")
+            if died: w["died"] = died["time"][1:5]
     names = labels(set(got) | set(people)); files = [w["file"] for w in got.values() if w["file"]]; info = {}
     for n in range(0, len(files), 50):
         d = api("commons.wikimedia.org", action="query", prop="imageinfo", iiprop="url|size|extmetadata", iiurlwidth=3840,
