@@ -78,7 +78,7 @@ HERITAGE = {
 # Fixed yearly weeks. Each has steps: the closest matches come first, then wider ones fill the week.
 SPECIAL = {
     "The Rhine and the Rhineland": [
-        lambda w: re.search(r"\brhine|\brhein|rhenish|d[uü]sseldorf|cologne|k[oö]ln\b|koblenz|coblen[tc]z|\bbonn\b|\bmainz|bacharach|lorele[iy]|drachenfels|siebengebirge|mos(?:el|elle)\b|aachen|eifel", text(w), re.I),
+        lambda w: re.search(r"\brhine|\brhein|rhenish|d[uü]sseldorf(?! school)|cologne|k[oö]ln\b|koblenz|coblen[tc]z|\bbonn\b|\bmainz|bacharach|lorele[iy]|drachenfels|siebengebirge|mos(?:el|elle)\b|aachen|eifel", text(w), re.I),
         lambda w: re.search(r"^(?:albert bierstadt|andreas achenbach|oswald achenbach|johann wilhelm schirmer|carl friedrich lessing)$", w["artist"], re.I),
         lambda w: re.search(r"castle|\bburg\b|cathedral", text(w), re.I) and re.search(r"german|prussia", text(w), re.I)],
     "Pilgrims, ships and early New England": [
@@ -208,12 +208,13 @@ def make_list(min_fame=2):
 
 def tag(works):
     """Adds what each painting shows, its genre and movement, and the artist's movement and country."""
-    want = {"P180", "P136", "P135", "P27"}; who = {"P172", "P27", "P21"}   # who: ethnic group, country, gender
-    ids = sorted({w["id"] for w in works} | {w["artist_id"] for w in works if w["artist_id"][:1] == "Q"}); links, back = {}, {}
+    shows, artist = {"P180", "P136", "P135"}, {"P135", "P27"}   # an artist's own list of genres says nothing about this painting
+    who = {"P172", "P27", "P21"}                                # ethnic group, country, gender
+    own = {w["id"] for w in works}; ids = sorted(own | {w["artist_id"] for w in works if w["artist_id"][:1] == "Q"}); links, back = {}, {}
     for n in range(0, len(ids), 50):
         d = api("www.wikidata.org", action="wbgetentities", props="claims", ids="|".join(ids[n:n + 50]))
         for q, e in d.get("entities", {}).items():
-            links[q] = {c["mainsnak"]["datavalue"]["value"]["id"] for k in want for c in e.get("claims", {}).get(k, [])
+            links[q] = {c["mainsnak"]["datavalue"]["value"]["id"] for k in (shows if q in own else artist) for c in e.get("claims", {}).get(k, [])
                         if "datavalue" in c["mainsnak"]}
             back[q] = {c["mainsnak"]["datavalue"]["value"]["id"] for k in who for c in e.get("claims", {}).get(k, [])
                        if "datavalue" in c["mainsnak"]}
