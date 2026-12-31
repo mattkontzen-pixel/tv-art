@@ -451,8 +451,8 @@ def picture(w, W, H):
     l, t, r, b = w.get("trim", (0, 0, 0, 0))
     im = im.crop((round(im.width * l), round(im.height * t), round(im.width * (1 - r)), round(im.height * (1 - b))))
     s = min(im.width / W, im.height / H); cw, ch = W * s, H * s; fx, fy = w.get("focus", (.5, .45))
-    x, y = (im.width - cw) * fx, (im.height - ch) * fy
-    return im.resize((W, H), Image.LANCZOS, box=(x, y, x + cw, y + ch))
+    x, y = max(0, (im.width - cw) * fx), max(0, (im.height - ch) * fy)
+    return im.resize((W, H), Image.LANCZOS, box=(x, y, min(im.width, x + cw), min(im.height, y + ch)))
 
 
 def encode(im, limit):
@@ -466,11 +466,11 @@ def publish(now=None):
     """Builds the whole site. Any problem stops it before anything goes live, so the last good site stays up."""
     from PIL import Image
     now = now or this_week(); live = os.environ.get("ART_LIVE", "").rstrip("/"); sets = []
-    weeks = [w for w in (now, add_weeks(now, 1)) if os.path.exists(p("weeks", w + ".json"))]
-    if not weeks:   # queue ran dry: keep the newest set up rather than nothing
-        old = sorted(f[:-5] for f in week_files() if f[:-5] < now)
-        weeks = old[-1:]
-        print("WARNING: no set for this week or next; keeping", weeks)
+    ready = [f[:-5] for f in week_files()]
+    weeks = [w for w in ready if w == now] + [w for w in ready if w > now][:1]   # this week, and the next one waiting
+    if now not in weeks and any(w < now for w in ready):   # queue ran dry: keep the newest set up rather than nothing
+        weeks = [w for w in ready if w < now][-1:] + weeks
+        print("WARNING: no set for this week; keeping", weeks[0])
     if not weeks: raise SystemExit("no weeks are approved")
     for week in weeks:
         data = load(f"weeks/{week}.json", None); art = []; works = resolve(data)
@@ -480,7 +480,9 @@ def publish(now=None):
             for size, (W, H, limit) in SIZES.items():
                 rel = f"{week}/{size}/{w['id']}.jpg"; out = p("site", rel); os.makedirs(os.path.dirname(out), exist_ok=True)
                 blob = None
-                if live:
+                if os.path.exists(out):   # finished earlier in this run, or in a run that was cut short
+                    with open(out, "rb") as f: blob = f.read()
+                elif live:
                     try: blob = get(f"{live}/{rel}", 2)
                     except Exception: pass
                 if not blob:
@@ -489,9 +491,10 @@ def publish(now=None):
                 with Image.open(io.BytesIO(blob)) as check:
                     check.load()
                     if check.size != (W, H): raise SystemExit(f"{rel} is {check.size}")
-                with open(out, "wb") as f: f.write(blob)
+                with open(out + ".part", "wb") as f: f.write(blob)
+                os.replace(out + ".part", out)
                 entry[size] = dict(file=rel, bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())
-            art.append(entry)
+            art.append(entry); print(week, len(art), w["id"], w["title"], flush=True)
             c = p("cache", w["id"] + ".img")
             if os.path.exists(c): os.remove(c)
         sets.append(dict(week=week, starts=week_start(week), theme=data["theme"], art=art))

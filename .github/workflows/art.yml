@@ -23,7 +23,7 @@ jobs:
     needs: check
     if: needs.check.outputs.ready == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.job == 'publish')
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 350
     permissions: {contents: read, pages: write, id-token: write}
     environment: {name: github-pages, url: "${{ steps.deploy.outputs.page_url }}"}
     steps:
@@ -33,8 +33,13 @@ jobs:
       - run: pip install "pillow>=11,<14"
       - uses: actions/configure-pages@v5
         id: pages
+      - uses: actions/cache/restore@v4     # pictures finished by a run that was cut short
+        with: {path: site, key: "site-${{ hashFiles('weeks/**') }}-${{ github.run_id }}", restore-keys: "site-${{ hashFiles('weeks/**') }}-"}
       - run: python tools/art.py publish
-        env: {ART_LIVE: "${{ steps.pages.outputs.base_url }}"}
+        env: {ART_LIVE: "${{ steps.pages.outputs.base_url }}", ART_PAUSE: "5"}
+      - uses: actions/cache/save@v4
+        if: failure() || cancelled()
+        with: {path: site, key: "site-${{ hashFiles('weeks/**') }}-${{ github.run_id }}"}
       - uses: actions/upload-pages-artifact@v3
         with: {path: site}
       - uses: actions/deploy-pages@v4
