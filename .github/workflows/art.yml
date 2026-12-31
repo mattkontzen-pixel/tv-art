@@ -12,8 +12,16 @@ on:
 concurrency: {group: art, cancel-in-progress: false}
 permissions: {contents: read}
 jobs:
+  check:          # nothing to publish until the first week is approved
+    runs-on: ubuntu-latest
+    outputs: {ready: "${{ steps.look.outputs.ready }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        run: if ls weeks/*.json >/dev/null 2>&1; then echo ready=yes; else echo ready=no; fi >> "$GITHUB_OUTPUT"
   publish:
-    if: github.event_name != 'workflow_dispatch' || inputs.job == 'publish'
+    needs: check
+    if: needs.check.outputs.ready == 'yes' && (github.event_name != 'workflow_dispatch' || inputs.job == 'publish')
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions: {contents: read, pages: write, id-token: write}

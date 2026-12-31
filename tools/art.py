@@ -272,11 +272,14 @@ def heritage_picks(h, pool, used, limit):
     return got
 
 
+def week_files(): return sorted(f for f in os.listdir(p("weeks")) if f.endswith(".json")) if os.path.isdir(p("weeks")) else []
+
+
 def theme_for(week, pool, used, need):
     """A theme that suits the month, wasn't used lately, and still has enough unseen paintings."""
     month = dt.date.fromisoformat(week).month
     last = {}
-    for f in os.listdir(p("weeks")) if os.path.isdir(p("weeks")) else []:
+    for f in week_files():
         if f[:-5] < week: d = load("weeks/" + f, {}); last[d["theme"]] = max(last.get(d["theme"], ""), f[:-5])
     themes = {t[0]: t for t in THEMES}
     asked = load("themes.json", {}).get(week)   # {"2027-02-14": "Flowers"} picks one by name
@@ -299,7 +302,7 @@ def theme_for(week, pool, used, need):
 def used_ids():
     h = load("history.json", {})
     used = set(h.get("shown", {})) | set(h.get("rejected", []))
-    for f in os.listdir(p("weeks")) if os.path.isdir(p("weeks")) else []:
+    for f in week_files():
         used |= {a["id"] for a in load("weeks/" + f, {})["art"]}
     return used
 
@@ -413,7 +416,7 @@ def publish(now=None):
     now = now or this_week(); live = os.environ.get("ART_LIVE", "").rstrip("/"); sets = []
     weeks = [w for w in (now, add_weeks(now, 1)) if os.path.exists(p("weeks", w + ".json"))]
     if not weeks:   # queue ran dry: keep the newest set up rather than nothing
-        old = sorted(f[:-5] for f in os.listdir(p("weeks")) if f[:-5] < now)
+        old = sorted(f[:-5] for f in week_files() if f[:-5] < now)
         weeks = old[-1:]
         print("WARNING: no set for this week or next; keeping", weeks)
     if not weeks: raise SystemExit("no weeks are approved")
