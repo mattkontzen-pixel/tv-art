@@ -299,11 +299,53 @@ def theme_for(week, pool, used, need):
     raise SystemExit("no theme has enough paintings left; widen the pool or add themes")
 
 
+def ids_of(data): return data["ids"] if "ids" in data else [a["id"] for a in data["art"]]
+
+
+def resolve(data):
+    """A week can be just {"week", "theme", "ids"}: look the paintings up, in the same order. All of them must check out."""
+    if "ids" not in data: return data["art"]
+    ids, got, fix = data["ids"], {}, data.get("adjust", {})   # adjust: {"Q1": {"focus": [x, y], "trim": [l, t, r, b]}}
+    if len(set(ids)) != len(ids): raise SystemExit("the same painting is listed twice")
+    for n in range(0, len(ids), 50):
+        d = api("www.wikidata.org", action="wbgetentities", props="claims", ids="|".join(ids[n:n + 50]))
+        for q, e in d.get("entities", {}).items():
+            def first(k):
+                for c in e.get("claims", {}).get(k, []):
+                    if "datavalue" in c["mainsnak"]: return c["mainsnak"]["datavalue"]["value"]
+            made = first("P571"); by = first("P170")
+            got[q] = dict(id=q, file=(first("P18") or "").replace("_", " "), year=made["time"][1:5] if made else "", artist_id=by["id"] if by else "")
+    people = sorted({w["artist_id"] for w in got.values() if w["artist_id"]})
+    for n in range(0, len(people), 50):
+        d = api("www.wikidata.org", action="wbgetentities", props="claims", ids="|".join(people[n:n + 50]))
+        for w in got.values():
+            c = d.get("entities", {}).get(w["artist_id"], {}).get("claims", {}).get("P570", [])
+            if c and "datavalue" in c[0]["mainsnak"]: w["died"] = c[0]["mainsnak"]["datavalue"]["value"]["time"][1:5]
+    names = labels(set(got) | set(people)); files = [w["file"] for w in got.values() if w["file"]]; info = {}
+    for n in range(0, len(files), 50):
+        d = api("commons.wikimedia.org", action="query", prop="imageinfo", iiprop="url|size|extmetadata", iiurlwidth=3840,
+                iiextmetadatafilter="LicenseShortName", titles="|".join("File:" + f for f in files[n:n + 50]))
+        info.update({x["title"][5:]: x["imageinfo"][0] for x in d.get("query", {}).get("pages", []) if x.get("imageinfo")})
+    out, bad = [], []
+    for q in ids:
+        w = got.get(q); f = w and (info.get(w["file"]) or info.get(w["file"][:1].upper() + w["file"][1:]))
+        if not f: bad.append((q, "no picture")); continue
+        w.setdefault("died", ""); w["title"], w["artist"] = names.get(q, ""), names.get(w["artist_id"], "Unknown artist")
+        w.update(w=f["width"], h=f["height"], bytes=f["size"], url=f["url"], thumb=f.get("thumburl"),
+                 licence=f.get("extmetadata", {}).get("LicenseShortName", {}).get("value", ""), **fix.get(q, {}))
+        why = usable(w)
+        if why in ("shape", "too small") and q in data.get("loose", []) and 1.35 <= w["w"] / w["h"] <= 2.4 and w["w"] >= 1920: why = None
+        if why or not w["title"]: bad.append((q, why or "no title"))
+        out.append(w)
+    if bad: raise SystemExit(f"these paintings don't pass: {bad}")
+    return out
+
+
 def used_ids():
     h = load("history.json", {})
     used = set(h.get("shown", {})) | set(h.get("rejected", []))
     for f in week_files():
-        used |= {a["id"] for a in load("weeks/" + f, {})["art"]}
+        used |= set(ids_of(load("weeks/" + f, {})))
     return used
 
 
@@ -421,9 +463,9 @@ def publish(now=None):
         print("WARNING: no set for this week or next; keeping", weeks)
     if not weeks: raise SystemExit("no weeks are approved")
     for week in weeks:
-        data = load(f"weeks/{week}.json", None); art = []
-        if not min(COUNT, HERITAGE_MIN) <= len(data["art"]) <= COUNT: raise SystemExit(f"{week} has {len(data['art'])} paintings")
-        for w in data["art"]:
+        data = load(f"weeks/{week}.json", None); art = []; works = resolve(data)
+        if not min(COUNT, HERITAGE_MIN) <= len(works) <= COUNT: raise SystemExit(f"{week} has {len(works)} paintings")
+        for w in works:
             entry = dict(id=w["id"], title=w["title"], artist=w["artist"], year=w["year"]); im = None
             for size, (W, H, limit) in SIZES.items():
                 rel = f"{week}/{size}/{w['id']}.jpg"; out = p("site", rel); os.makedirs(os.path.dirname(out), exist_ok=True)
