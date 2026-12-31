@@ -9,7 +9,7 @@ A week is named after its Sunday and starts at 00:00 that day in Chicago (Saturd
 history.json: every painting ever shown or turned down; none of them is picked again.
 favorites.json: ids that stay in every week, or {"id": "...", "week": "..."} to bring one back once.
 """
-import datetime as dt, hashlib, http.client, io, json, os, re, sys, time
+import datetime as dt, hashlib, http.client, io, json, os, re, shutil, sys, time
 import urllib.error, urllib.parse, urllib.request
 from collections import Counter
 from zoneinfo import ZoneInfo
@@ -482,9 +482,15 @@ def publish(now=None):
                 blob = None
                 if os.path.exists(out):   # finished earlier in this run, or in a run that was cut short
                     with open(out, "rb") as f: blob = f.read()
-                elif live:
-                    try: blob = get(f"{live}/{rel}", 2)
-                    except Exception: pass
+                else:   # already on the website, maybe under the week this set was first published as ("was")
+                    for old in filter(None, [week, data.get("was")]):
+                        had = p("site", f"{old}/{size}/{w['id']}.jpg")
+                        try:
+                            if os.path.exists(had):
+                                with open(had, "rb") as f: blob = f.read()
+                            elif live: blob = get(f"{live}/{old}/{size}/{w['id']}.jpg", 2)
+                        except Exception: pass
+                        if blob: break
                 if not blob:
                     im = im or picture(w, 3840, 2160)
                     blob = encode(im if W == 3840 else im.resize((W, H), Image.LANCZOS), limit)
@@ -498,6 +504,8 @@ def publish(now=None):
             c = p("cache", w["id"] + ".img")
             if os.path.exists(c): os.remove(c)
         sets.append(dict(week=week, starts=week_start(week), theme=data["theme"], art=art))
+    for d in os.listdir(p("site")):   # pictures of weeks no longer listed
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", d) and d not in weeks: shutil.rmtree(p("site", d))
     total = sum(a[s]["bytes"] for x in sets for a in x["art"] for s in SIZES)
     if total > 950e6: raise SystemExit(f"{total / 1e6:.0f} MB is over the 1 GB site limit")
     save("site/art.json", dict(version=1, sets=sets))
