@@ -1,0 +1,54 @@
+name: Weekly TV art
+on:
+  schedule:
+    - cron: "17 18 * * 4"     # Thursdays, so next week's set is waiting well before Saturday midnight
+    - cron: "17 18 * * 5"     # Friday repeat in case Thursday failed
+  push:
+    paths: ["weeks/**", "tools/art.py"]
+  workflow_dispatch:
+    inputs:
+      job: {description: "publish, list or draft", default: publish}
+      weeks: {description: "for draft: Sundays, separated by spaces", default: ""}
+concurrency: {group: art, cancel-in-progress: false}
+permissions: {contents: read}
+jobs:
+  publish:
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions: {contents: read, pages: write, id-token: write}
+    environment: {name: github-pages, url: "${{ steps.deploy.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "pillow>=11,<14"
+      - uses: actions/configure-pages@v5
+        id: pages
+      - run: python tools/art.py publish
+        env: {ART_LIVE: "${{ steps.pages.outputs.base_url }}"}
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: site}
+      - uses: actions/deploy-pages@v4
+        id: deploy
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && inputs.job != 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions: {contents: write}
+    env: {JOB: "${{ inputs.job }}", WEEKS: "${{ inputs.weeks }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "pillow>=11,<14"
+      - run: |
+          if [ "$JOB" = list ]; then python tools/art.py list 1
+          else for w in $WEEKS; do python tools/art.py draft "$w"; done; fi
+      - name: Save what needs a look on the review branch
+        run: |
+          mkdir /tmp/out && cp -r review pool.json /tmp/out/ 2>/dev/null || true
+          find /tmp/out -name 'Q*.jpg' -delete
+          git config user.name "tv-art" && git config user.email "actions@users.noreply.github.com"
+          git checkout --orphan review && git rm -rfq --cached . && rm -rf cache
+          git --work-tree=/tmp/out add -A && git commit -qm "To review" && git push -f origin review
