@@ -162,6 +162,15 @@ def add_weeks(week, n): return (dt.date.fromisoformat(week) + dt.timedelta(weeks
 # ---------------------------------------------------------------- list
 def make_list(min_fame=2):
     works = {}
+
+    def add(rows):
+        for r in rows:
+            v = {k: x["value"] for k, x in r.items()}
+            q = v["i"].rsplit("/", 1)[1]
+            works.setdefault(q, dict(id=q, fame=int(v["n"]), artist_id=v.get("c", "").rsplit("/", 1)[-1],
+                died=v.get("d", "")[:4], year=v.get("y", "")[:4],
+                file=urllib.parse.unquote(v["img"].rsplit("/", 1)[1]).replace("_", " ")))
+
     bands = [">= 12", ">= 6 && ?n < 12", "= 5", "= 4", "= 3", "= 2", "= 1"]
     bands = bands[:{6: 2, 5: 3, 4: 4, 3: 5, 2: 6, 1: 7}[min_fame]]
     for cls in CLASSES:
@@ -173,13 +182,25 @@ def make_list(min_fame=2):
             except Exception as e:
                 print("skipped", cls, band, repr(e)); continue
             print(cls, band, len(rows), flush=True)
-            for r in rows:
-                v = {k: x["value"] for k, x in r.items()}
-                q = v["i"].rsplit("/", 1)[1]
-                works.setdefault(q, dict(id=q, fame=int(v["n"]), artist_id=v.get("c", "").rsplit("/", 1)[-1],
-                    died=v.get("d", "")[:4], year=v.get("y", "")[:4],
-                    file=urllib.parse.unquote(v["img"].rsplit("/", 1)[1]).replace("_", " ")))
+            add(rows)
             time.sleep(3)
+    if min_fame <= 1:   # the many without a Wikipedia page: a slice at a time, and only those whose measurements are already wide
+        for start in range(0, 2_000_000, 50_000):
+            for split in (50_000, 10_000):   # smaller slices if the big one takes too long
+                rows, found, failed = [], 0, False
+                for at in range(start, start + 50_000, split):
+                    try:
+                        found += int(sparql(f"""SELECT (COUNT(*) AS ?n) WHERE {{ SELECT ?i WHERE {{ ?i wdt:P31 wd:Q3305213 }} LIMIT {split} OFFSET {at} }}""")[0]["n"]["value"])
+                        rows += sparql(f"""SELECT ?i ?n ?img ?c ?d ?y WHERE {{
+                          {{ SELECT ?i WHERE {{ ?i wdt:P31 wd:Q3305213 }} LIMIT {split} OFFSET {at} }}
+                          ?i wdt:P2048 ?h; wdt:P2049 ?w; wdt:P18 ?img; wikibase:sitelinks ?n. FILTER(?w > 1.4 * ?h && ?w < 2.3 * ?h)
+                          OPTIONAL {{ ?i wdt:P170 ?c. OPTIONAL {{ ?c wdt:P570 ?d }} }} OPTIONAL {{ ?i wdt:P571 ?y }} }}""")
+                    except Exception as e: print("skipped slice", at, split, repr(e), flush=True); failed = True
+                    time.sleep(3)
+                add(rows)
+                if not failed: break
+            print("slice", start, found, "looked at,", len(rows), "wide,", len(works), "in all", flush=True)
+            if not failed and not found: break
     allw, out, why = sorted(works.values(), key=lambda w: (-w["fame"], w["id"])), [], Counter()
     for n in range(0, len(allw), 50):
         chunk = allw[n:n + 50]
