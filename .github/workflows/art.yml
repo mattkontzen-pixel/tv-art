@@ -56,6 +56,8 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install "pillow>=11,<14"
       - run: |
+          git fetch -q origin review && git show FETCH_HEAD:pool.json > pool.json || rm -f pool.json   # the last list
+          if [ "$JOB" = draft ] && [ ! -s pool.json ]; then echo "run the list job first"; exit 1; fi
           if [ "$JOB" = list ]; then python tools/art.py list 1
           else for w in $WEEKS; do python tools/art.py draft "$w"; done; fi
       - name: Save what needs a look on the review branch
