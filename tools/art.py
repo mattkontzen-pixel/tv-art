@@ -133,6 +133,18 @@ def api(host, **q):
     raise RuntimeError(f"{host}: {d['error']}")
 
 
+def image_info(files):
+    """Size, address and licence of up to 50 pictures, by file name."""
+    try:
+        d = api("commons.wikimedia.org", action="query", prop="imageinfo", iiprop="url|size|mime|extmetadata",
+                iiurlwidth=3840, iiextmetadatafilter="LicenseShortName", titles="|".join("File:" + f for f in files))
+    except urllib.error.HTTPError as e:
+        if e.code != 414 or len(files) < 2: raise
+        half = len(files) // 2   # very long names: ask for fewer at a time
+        return {**image_info(files[:half]), **image_info(files[half:])}
+    return {x["title"][5:]: x["imageinfo"][0] for x in d.get("query", {}).get("pages", []) if x.get("imageinfo")}
+
+
 def best(e, k):
     """The value Wikidata prefers, as its query service gives: preferred rank first, never a deprecated one."""
     c = [c for c in e.get("claims", {}).get(k, []) if "datavalue" in c["mainsnak"] and c.get("rank") != "deprecated"]
@@ -161,18 +173,19 @@ def add_weeks(week, n): return (dt.date.fromisoformat(week) + dt.timedelta(weeks
 
 # ---------------------------------------------------------------- list
 def make_list(min_fame=2):
-    works = {}
+    works = {}; old = {w["id"]: w for w in load("pool.json", [])}   # an earlier list is kept and added to
 
     def add(rows):
         for r in rows:
             v = {k: x["value"] for k, x in r.items()}
             q = v["i"].rsplit("/", 1)[1]
+            if q in old: continue
             works.setdefault(q, dict(id=q, fame=int(v["n"]), artist_id=v.get("c", "").rsplit("/", 1)[-1],
                 died=v.get("d", "")[:4], year=v.get("y", "")[:4],
                 file=urllib.parse.unquote(v["img"].rsplit("/", 1)[1]).replace("_", " ")))
 
     bands = [">= 12", ">= 6 && ?n < 12", "= 5", "= 4", "= 3", "= 2", "= 1"]
-    bands = bands[:{6: 2, 5: 3, 4: 4, 3: 5, 2: 6, 1: 7}[min_fame]]
+    bands = bands[:{6: 2, 5: 3, 4: 4, 3: 5, 2: 6, 1: 6 if old else 7}[min_fame]]   # the last one is huge, and is in the earlier list
     for cls in CLASSES:
         for band in bands:
             try:
@@ -204,9 +217,7 @@ def make_list(min_fame=2):
     allw, out, why = sorted(works.values(), key=lambda w: (-w["fame"], w["id"])), [], Counter()
     for n in range(0, len(allw), 50):
         chunk = allw[n:n + 50]
-        d = api("commons.wikimedia.org", action="query", prop="imageinfo", iiprop="url|size|mime|extmetadata",
-                iiurlwidth=3840, iiextmetadatafilter="LicenseShortName", titles="|".join("File:" + w["file"] for w in chunk))
-        info = {x["title"][5:]: x["imageinfo"][0] for x in d.get("query", {}).get("pages", []) if x.get("imageinfo")}
+        info = image_info([w["file"] for w in chunk])
         for w in chunk:
             f = info.get(w["file"]) or info.get(w["file"][:1].upper() + w["file"][1:])
             if not f: why["no file"] += 1; continue
@@ -224,6 +235,7 @@ def make_list(min_fame=2):
         time.sleep(.5)
     tag(out)
     out = [w for w in out if w["title"] and not AVOID.search(w["title"])]
+    out = sorted(out + list(old.values()), key=lambda w: (-w["fame"], w["id"]))
     save("pool.json", out); print(dict(why)); print(len(out), "in the pool")
 
 
@@ -354,9 +366,7 @@ def resolve(data):
             if died: w["died"] = died["time"][1:5]
     names = labels(set(got) | set(people)); files = [w["file"] for w in got.values() if w["file"]]; info = {}
     for n in range(0, len(files), 50):
-        d = api("commons.wikimedia.org", action="query", prop="imageinfo", iiprop="url|size|extmetadata", iiurlwidth=3840,
-                iiextmetadatafilter="LicenseShortName", titles="|".join("File:" + f for f in files[n:n + 50]))
-        info.update({x["title"][5:]: x["imageinfo"][0] for x in d.get("query", {}).get("pages", []) if x.get("imageinfo")})
+        info.update(image_info(files[n:n + 50]))
     out, bad = [], []
     for q in ids:
         w = got.get(q); f = w and (info.get(w["file"]) or info.get(w["file"][:1].upper() + w["file"][1:]))
